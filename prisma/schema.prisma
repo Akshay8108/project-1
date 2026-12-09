@@ -1,0 +1,70 @@
+generator client {
+ provider = "prisma-client-js"
+}
+datasource db {
+ provider = "postgresql"
+ url = env("DATABASE_URL")
+}
+model User {
+ id String @id @default(cuid())
+ email String @unique
+ name String
+ password String?
+ listings Listing[]
+ bids Bid[]
+ sent Message[] @relation("Sent")
+ received Message[] @relation("Received")
+ notifications Notification[]
+}
+model Listing {
+ id String @id @default(cuid())
+ title String
+ description String
+ category String
+ image String?
+ price Int
+ auction Boolean @default(false)
+ endsAt DateTime?
+ closed Boolean @default(false)
+ sellerId String
+ seller User @relation(fields:[sellerId],references:[id])
+ bids Bid[]
+ createdAt DateTime @default(now())
+ @@index([closed, endsAt])
+}
+model Bid {
+ id String @id @default(cuid())
+ amount Int
+ listingId String
+ listing Listing @relation(fields:[listingId],references:[id])
+ bidderId String
+ bidder User @relation(fields:[bidderId],references:[id])
+ createdAt DateTime @default(now())
+ @@index([listingId,amount])
+}
+model Message {
+ id String @id @default(cuid())
+ senderId String
+ recipientId String
+ sender User @relation("Sent",fields:[senderId],references:[id])
+ recipient User @relation("Received",fields:[recipientId],references:[id])
+ body String
+ createdAt DateTime @default(now())
+ @@index([senderId,recipientId,createdAt])
+}
+model Notification {
+ id String @id @default(cuid())
+ userId String
+ user User @relation(fields:[userId],references:[id])
+ body String
+ read Boolean @default(false)
+ createdAt DateTime @default(now())
+}
+model Outbox {
+ id String @id @default(cuid())
+ topic String
+ payload Json
+ createdAt DateTime @default(now())
+ delivered Boolean @default(false)
+ @@index([delivered,createdAt])
+}
