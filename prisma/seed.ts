@@ -1,0 +1,7 @@
+import {PrismaClient} from "@prisma/client";import bcrypt from "bcryptjs";
+const db=new PrismaClient();const password=await bcrypt.hash("CampusDemo123!",12);
+const seller=await db.user.upsert({where:{email:"seller@demo.test"},create:{email:"seller@demo.test",name:"Aarav Sharma",password},update:{}});
+await db.user.upsert({where:{email:"buyer@demo.test"},create:{email:"buyer@demo.test",name:"Mira Patel",password},update:{}});
+const items=[["Mechanical keyboard","Electronics",2200,true,"Barely used tactile keyboard. Includes original cable and box."],["Introduction to Algorithms","Books",650,false,"CLRS textbook, clean pages and no missing chapters."],["Football boots","Sports",1800,true,"Size UK 9, firm ground, used for one season."],["Study desk lamp","Furniture",450,false,"Warm adjustable light for late-night study."],["Wireless headphones","Electronics",1400,true,"Over-ear headphones with charging case."],["Campus backpack","Fashion",750,false,"Spacious backpack with laptop compartment."]];
+for(let i=0;i<items.length;i++){const [title,category,price,auction,description]=items[i];await db.listing.upsert({where:{id:"demo-"+i},update:{},create:{id:"demo-"+i,title:String(title),category:String(category),price:Number(price),auction:Boolean(auction),description:String(description),sellerId:seller.id,endsAt:auction?new Date(Date.now()+86400000*(i+1)):null}})}
+await db.$disconnect();
