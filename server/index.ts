@@ -1,5 +1,6 @@
 import express,{type Request,type Response,type NextFunction} from "express";
 import {createServer} from "node:http";
+import {resolve} from "node:path";
 import {Server} from "socket.io";
 import {createAdapter} from "@socket.io/redis-adapter";
 import helmet from "helmet";
@@ -19,7 +20,7 @@ const app=express(),server=createServer(app),io=new Server(server,{cors:{origin,
 const pub=redis(),sub=pub.duplicate();io.adapter(createAdapter(pub,sub));
 const events=redis();await events.subscribe("collegebazaar:events");
 events.on("message",(_channel,raw)=>{try{const {topic,payload}=JSON.parse(raw);if(topic==="listing:bid"||topic==="listing:closed"||topic==="listing:new")io.local.emit(topic,payload);else if(topic==="notification")io.local.to("user:"+payload.userId).emit(topic,payload);else if(topic==="message"){io.local.to("user:"+payload.senderId).to("user:"+payload.recipientId).emit(topic,payload)}}catch(e){console.error("Invalid event",e)}});
-app.disable("x-powered-by");app.use(helmet());app.use(express.json({limit:"128kb"}));
+app.disable("x-powered-by");if(process.env.RAILWAY_PUBLIC_DOMAIN)app.set("trust proxy",1);app.use(helmet({crossOriginOpenerPolicy:{policy:"same-origin-allow-popups"},contentSecurityPolicy:{directives:{scriptSrc:["'self'","https://accounts.google.com/gsi/client"],styleSrc:["'self'","'unsafe-inline'","https://fonts.googleapis.com","https://accounts.google.com/gsi/style"],fontSrc:["'self'","https://fonts.gstatic.com"],frameSrc:["https://accounts.google.com/gsi/"],connectSrc:["'self'","https://accounts.google.com/gsi/",origin.replace(/^http/,"ws")],imgSrc:["'self'","data:","https://*.googleusercontent.com"]}}}));app.use(express.json({limit:"128kb"}));
 app.use("/api",(req,res,next)=>{if(!["GET","HEAD","OPTIONS"].includes(req.method)&&req.headers.origin!==origin){res.status(403).json({error:"Invalid origin"});return}next()});
 app.use("/api",rateLimit({windowMs:60000,limit:240,standardHeaders:true,legacyHeaders:false}));
 collectDefaultMetrics();const requests=new Counter({name:"collegebazaar_http_requests_total",help:"HTTP requests",labelNames:["method","status"]});app.use((req,res,next)=>{res.on("finish",()=>requests.inc({method:req.method,status:String(res.statusCode)}));next()});
@@ -31,6 +32,7 @@ app.post("/api/auth/register",authLimit,asyncRoute(async(req,res)=>{const data=l
 app.post("/api/auth/login",authLimit,asyncRoute(async(req,res)=>{const data=loginSchema.parse(req.body);const user=await db.user.findUnique({where:{email:data.email}});if(!user?.password||!await bcrypt.compare(data.password,user.password)){res.status(401).json({error:"Invalid credentials"});return}issue(res,user.id);res.json({id:user.id,name:user.name,email:user.email})}));
 app.post("/api/auth/google",authLimit,asyncRoute(async(req,res)=>{const clientId=process.env.GOOGLE_CLIENT_ID;if(!clientId){res.status(503).json({error:"Google sign-in is not configured"});return}const {credential}=z.object({credential:z.string().max(10000)}).parse(req.body);const ticket=await new OAuth2Client(clientId).verifyIdToken({idToken:credential,audience:clientId});const p=ticket.getPayload();if(!p?.email_verified||!p.email){res.status(401).json({error:"Unverified Google account"});return}const email=p.email.toLowerCase();const existing=await db.user.findUnique({where:{email}});if(existing?.password){res.status(409).json({error:"Use your password to sign in to this account"});return}const user=await db.user.upsert({where:{email},create:{email,name:p.name||email.split("@")[0]},update:{},select:publicUser});issue(res,user.id);res.json(user)}));
 app.post("/api/auth/logout",(_req,res)=>{res.clearCookie("cb_session",{path:"/"});res.json({ok:true})});
+app.get("/api/config",(_req,res)=>res.json({googleClientId:process.env.GOOGLE_CLIENT_ID||""}));
 app.get("/api/me",requireUser,asyncRoute(async(_req,res)=>res.json(await db.user.findUniqueOrThrow({where:{id:res.locals.user},select:publicUser}))));
 const categories=["Electronics","Books","Sports","Furniture","Fashion","Other"] as const;
 const listingSchema=z.object({title:z.string().trim().min(3).max(100),description:z.string().trim().min(5).max(2000),category:z.enum(categories),price:z.number().int().min(1).max(10000000),auction:z.boolean(),hours:z.number().int().min(1).max(168).default(24),image:z.string().regex(/^\/api\/media\/[a-f0-9-]{36}\.(png|jpg|webp)$/).optional()});
@@ -51,8 +53,10 @@ app.get("/api/media/:key",asyncRoute(async(req,res)=>{const media=await getMedia
 app.get("/api/health",(_req,res)=>res.json({status:"ok"}));
 app.get("/api/ready",asyncRoute(async(_req,res)=>{await db.$queryRaw`SELECT 1`;await pub.ping();res.json({status:"ready"})}));
 app.get("/metrics",asyncRoute(async(_req,res)=>{res.set("Content-Type",register.contentType);res.send(await register.metrics())}));
+app.use("/api",(_req,res)=>{res.status(404).json({error:"Endpoint not found"})});
+if(process.env.SERVE_WEB==="true"){app.use(express.static(resolve("dist")));app.get("*",(_req,res)=>res.sendFile(resolve("dist/index.html")))}
 app.use((err:unknown,_req:Request,res:Response,_next:NextFunction)=>{if(err instanceof z.ZodError){res.status(400).json({error:err.issues[0]?.message||"Invalid request"});return}if(err instanceof DomainError){res.status(409).json({error:err.message});return}if(err instanceof multer.MulterError){res.status(400).json({error:err.message});return}const code=(err as {code?:string})?.code;if(code==="P2002"){res.status(409).json({error:"Account already exists"});return}if(code==="P2025"||code==="P2003"){res.status(404).json({error:"Resource not found"});return}console.error(err);res.status(500).json({error:"Something went wrong"})});
 io.use((socket,next)=>{socket.data.user=parseSession(socket.handshake.headers.cookie)?.id;next()});
 io.on("connection",socket=>{const user=socket.data.user as string|undefined;if(user)socket.join("user:"+user);let count=0,start=Date.now();const guard=()=>{if(Date.now()-start>60000){start=Date.now();count=0}if(++count>30)throw new Error("Too many requests");const session=parseSession(socket.handshake.headers.cookie);if(!user||session?.id!==user)throw new Error("Sign in first");return user};const handle=(fn:(user:string,raw:unknown)=>Promise<unknown>)=>async(raw:unknown,ack?: (data:unknown)=>void)=>{try{const result=await fn(guard(),raw);if(typeof ack==="function")ack({ok:true,result})}catch(e){if(typeof ack==="function")ack({ok:false,error:e instanceof DomainError||e instanceof z.ZodError?e.message:"Request failed"})}};socket.on("bid:place",handle((id,raw)=>bids.execute({...bidSchema.parse(raw),bidderId:id})));socket.on("message:send",handle(sendMessage))});
-await initMedia();server.listen(3000,"0.0.0.0",()=>console.log("CollegeBazaar API on :3000"));
+await initMedia();server.listen(Number(process.env.PORT||3000),"0.0.0.0",()=>console.log("CollegeBazaar API listening"));
 async function shutdown(){io.close();await Promise.allSettled([db.$disconnect(),pub.quit(),sub.quit(),events.quit()]);process.exit(0)}process.on("SIGTERM",shutdown);process.on("SIGINT",shutdown);

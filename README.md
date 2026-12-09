@@ -40,3 +40,7 @@ docker compose exec api npm run typecheck
 For manual testing, open two browser profiles with separate demo accounts, bid on a seller's auction, check updates and notifications, then send a message. See source and docs for limitations. This is a portfolio implementation; production hosting, secrets, migrations, load testing and abuse controls require additional work.
 
 No real payments or campus identity verification are implemented. Seed data is illustrative. The code has not been integration-tested in the authoring environment.
+
+## Cloud deployment
+
+See [Railway deployment guide](docs/deployment.md) for the cloud image, services, OAuth, S3 and verification checklist.
